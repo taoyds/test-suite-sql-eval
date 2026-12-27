@@ -147,6 +147,9 @@ async def exec_on_db_(sqlite_path: str, query: str) -> Tuple[str, Any]:
     cursor = get_cursor_from_path(sqlite_path)
     try:
         cursor.execute(query)
+        # fetchall() returns [] both for a zero-row SELECT and for no statement.
+        if cursor.description is None:
+            raise ValueError("SQL did not produce a result set")
         result = cursor.fetchall()
         cursor.close()
         cursor.connection.close()
@@ -182,6 +185,10 @@ def postprocess(query: str) -> str:
 # 1 otherwise
 # the meaning of each auxillary argument can be seen in the parser definition in evaluation.py
 def eval_exec_match(db: str, p_str: str, g_str: str, plug_value: bool, keep_distinct: bool, progress_bar_for_each_datapoint: bool) -> int:
+    # remove_distinct expects a first statement.
+    if not p_str.strip():
+        return 0
+
     # post-process the prediction.
     # e.g. removing spaces between ">" and "="
     p_str, g_str = postprocess(p_str), postprocess(g_str)
@@ -204,7 +211,9 @@ def eval_exec_match(db: str, p_str: str, g_str: str, plug_value: bool, keep_dist
     # if plug in value (i.e. we do not consider value prediction correctness)
     # enumerate all ways to plug in values in the gold query to the model predictions
     # otherwise, we only evaluate the predicted query with its own value prediction
-    if plug_value:
+    # Value substitution removes semicolons before parsing. If nothing would
+    # remain, let SQLite handle the original prediction without substitution.
+    if plug_value and p_str.replace(';', '').strip():
         _, preds = get_all_preds_for_execution(g_str, p_str)
         # we did not add this line in our EMNLP work
         # this reduces "false negatives" when value is substituted
