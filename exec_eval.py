@@ -3,9 +3,9 @@ import re
 import asyncio
 import sqlite3
 import threading
-from typing import Tuple, Any, List, Set
+from typing import Tuple, Any, FrozenSet, List, Set
 from itertools import product
-from collections import defaultdict
+from collections import Counter, defaultdict
 import tqdm
 import random
 from parse import get_all_preds_for_execution, remove_distinct
@@ -25,8 +25,10 @@ def permute_tuple(element: Tuple, perm: Tuple) -> Tuple:
     return tuple([element[i] for i in perm])
 
 
-def unorder_row(row: Tuple) -> Tuple:
-    return tuple(sorted(row, key=lambda x: str(x) + str(type(x))))
+def unorder_row(row: Tuple) -> FrozenSet[Tuple[Any, int]]:
+    # Match SQLite numeric values by equality (1 == 1.0), not by the
+    # lexicographic order of their representations relative to other cells.
+    return frozenset(Counter(row).items())
 
 
 # unorder each row in the table
@@ -39,7 +41,7 @@ def quick_rej(result1: List[Tuple], result2: List[Tuple], order_matters: bool) -
     if order_matters:
         return s1 == s2
     else:
-        return set(s1) == set(s2)
+        return Counter(s1) == Counter(s2)
 
 
 # return whether two bag of relations are equivalent
@@ -88,6 +90,11 @@ def result_eq(result1: List[Tuple], result2: List[Tuple], order_matters: bool) -
     if len(result2[0]) != num_cols:
         return False
 
+    if order_matters:
+        # With fixed row order a whole column is a tuple. Matching the
+        # multiset of columns enforces one permutation across every row.
+        return Counter(zip(*result1)) == Counter(zip(*result2))
+
     # unorder each row and compare whether the denotation is the same
     # this can already find most pair of denotations that are different
     if not quick_rej(result1, result2, order_matters):
@@ -110,15 +117,9 @@ def result_eq(result1: List[Tuple], result2: List[Tuple], order_matters: bool) -
             result2_perm = result2
         else:
             result2_perm = [permute_tuple(element, perm) for element in result2]
-        if order_matters:
-            if result1 == result2_perm:
-                return True
-        else:
-            # in fact the first condition must hold if the second condition holds
-            # but the first is way more efficient implementation-wise
-            # and we use it to quickly reject impossible candidates
-            if set(result1) == set(result2_perm) and multiset_eq(result1, result2_perm):
-                return True
+        # Reject unequal row sets before checking their multiplicities.
+        if set(result1) == set(result2_perm) and multiset_eq(result1, result2_perm):
+            return True
     return False
 
 
